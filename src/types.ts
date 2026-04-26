@@ -8,9 +8,17 @@ export interface Waypoint {
   type: 'planned' | 'actual' | 'reroute';
 }
 
+export interface NeuralAlert {
+  id: string;
+  timestamp: string;
+  level: 'info' | 'warning' | 'alert' | 'critical';
+  message: string;
+  source: string;
+}
+
 export interface Shipment {
   id: string;
-  type: 'Vaccines' | 'Organ Transplant' | 'Premium Seafood' | 'Biological Samples';
+  type: 'Vaccines' | 'Organ Transplant' | 'Premium Seafood' | 'Biological Samples' | 'Solar Components' | 'Luxury Electronics' | 'Industrial Enzymes';
   origin: string;
   destination: string;
   status: 'In Transit' | 'Hub Stagnation' | 'Delayed' | 'Critical';
@@ -30,7 +38,10 @@ export interface Shipment {
   pathData: {
     planned: Waypoint[];
     actual: Waypoint[];
+    preview?: Waypoint[];
+    suggested?: Waypoint[];
   };
+  aiReasoning?: string;
 }
 
 export interface RiskAnalysis {
@@ -42,6 +53,7 @@ export interface RiskAnalysis {
   suggestedRoute?: string;
   recommendation: string;
   reason: string;
+  socialImpact?: string;
   confidence: number;
 }
 

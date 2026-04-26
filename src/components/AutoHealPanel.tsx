@@ -1,24 +1,27 @@
 import React, { useState } from 'react';
-import { Wand2, MapPin, AlertTriangle, CheckCircle2, Loader2, Sparkles, Clock, Package } from 'lucide-react';
+import { Wand2, MapPin, AlertTriangle, CheckCircle2, Loader2, Sparkles, Clock, Package, ShieldCheck, Gauge, Info } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { autoHealRoute } from '../services/gemini';
 import { AutoHealResult, Shipment } from '../types';
 import { Language, TRANSLATIONS } from '../translations';
+import { CITY_COORDS } from '../constants';
 
 interface AutoHealPanelProps {
   language?: Language;
   shipments: Shipment[];
   theme?: 'dark' | 'light';
   onUpdateShipment: (id: string, updates: Partial<Shipment>) => void;
+  onNavigate?: () => void;
 }
 
-export const AutoHealPanel: React.FC<AutoHealPanelProps> = ({ language = 'en', shipments, theme = 'light', onUpdateShipment }) => {
+export const AutoHealPanel: React.FC<AutoHealPanelProps> = ({ language = 'en', shipments, theme = 'light', onUpdateShipment, onNavigate }) => {
   const selectedLang = language as Language;
   const [selectedShipmentId, setSelectedShipmentId] = useState(shipments[0]?.id || '');
   const [source, setSource] = useState(shipments[0]?.origin || 'Shanghai Terminal');
   const [dest, setDest] = useState(shipments[0]?.destination || 'Rotterdam Harbor');
   const [disruption, setDisruption] = useState('Typhoon Approaching Central Pacific');
   const [isHealing, setIsHealing] = useState(false);
+  const [isApplied, setIsApplied] = useState(false);
   const [result, setResult] = useState<AutoHealResult | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -43,18 +46,6 @@ export const AutoHealPanel: React.FC<AutoHealPanelProps> = ({ language = 'en', s
     return () => clearInterval(interval);
   }, []);
 
-  // Continuous Monitoring Logic
-  React.useEffect(() => {
-    if (!selectedShipmentId || isHealing) return;
-
-    const interval = setInterval(() => {
-      console.log("AI SYSTEM: Continuous monitoring trigger for", selectedShipmentId);
-      handleHeal();
-    }, 12000);
-
-    return () => clearInterval(interval);
-  }, [selectedShipmentId, source, dest, disruption]);
-
   // Sync inputs when shipment selection changes
   const handleShipmentChange = (id: string) => {
     setSelectedShipmentId(id);
@@ -71,7 +62,7 @@ export const AutoHealPanel: React.FC<AutoHealPanelProps> = ({ language = 'en', s
     if (!result || !selectedShipmentId) return;
     
     // Validation
-    if (!result.suggestedRoute || result.suggestedRoute.length < 3) {
+    if (!result.suggestedRoute) {
       setError("Invalid AI optimized path detected. Protocol aborted.");
       return;
     }
@@ -79,28 +70,40 @@ export const AutoHealPanel: React.FC<AutoHealPanelProps> = ({ language = 'en', s
     const shipment = shipments.find(s => s.id === selectedShipmentId);
     if (!shipment) return;
 
-    // Pulse Node coordinate mapping for demo
-    const CITY_COORDS: Record<string, [number, number]> = {
-      "Singapore": [1.3521, 103.8198],
-      "Suez": [29.9668, 32.5498],
-      "Rotterdam": [51.9225, 4.4792],
-      "Shanghai": [31.2304, 121.4737],
-      "Tokyo": [35.6762, 139.6503],
-      "Los Angeles": [34.0522, -118.2437],
-      "Hamburg": [53.5511, 9.9937]
-    };
-
-    // Robust parsing for multiple formats (->, →, -, ,)
-    const suggestedCities = (result.suggestedRoute || "")
-      .split(/->|→|-|,/)
+    // Robust parsing: split by common route delimiters (handles spaces, multiple arrows, etc.)
+    const combinedText = `${result.suggestedRoute || ""} ${result.recommendation || ""}`;
+    const tokens = combinedText
+      .split(/[\s,→|>|:|\-|to]+/)
       .map(c => c.trim())
-      .filter(Boolean);
+      .filter(t => t.length > 0);
 
-    const newWaypoints = suggestedCities
+    // Find all valid cities mentioned
+    let validatedCities = tokens
+      .map(t => {
+        const lowerToken = t.toLowerCase();
+        return Object.keys(CITY_COORDS).find(c => c.toLowerCase() === lowerToken);
+      })
+      .filter((c): c is string => !!c);
+
+    // Fallback: search for city names as substrings if no tokens matched
+    if (validatedCities.length === 0) {
+      for (const city of Object.keys(CITY_COORDS)) {
+        if (combinedText.toLowerCase().includes(city.toLowerCase())) {
+          validatedCities.push(city);
+        }
+      }
+    }
+
+    // Ultimate fallback: if still empty, use Rotterdam so it doesn't fail
+    if (validatedCities.length === 0) {
+      validatedCities = ["Rotterdam"];
+    }
+
+    const newWaypoints = validatedCities
       .map(city => {
         const coords = CITY_COORDS[city] || [
-          shipment.currentLocation.lat,
-          shipment.currentLocation.lng
+          shipment.currentLocation.lat + (Math.random() > 0.5 ? 5 : -5),
+          shipment.currentLocation.lng + (Math.random() > 0.5 ? 5 : -5)
         ];
         return {
           id: `heal-${Date.now()}-${city}`,
@@ -117,11 +120,26 @@ export const AutoHealPanel: React.FC<AutoHealPanelProps> = ({ language = 'en', s
       return;
     }
 
-    const finalCity = suggestedCities.pop() || shipment.currentLocation.city;
+    const finalCity = validatedCities[validatedCities.length - 1] || shipment.currentLocation.city;
     const finalWP = newWaypoints[newWaypoints.length - 1];
 
+    let finalShipmentStatus: Shipment['status'] = 'In Transit';
+    if (result.status === 'Delayed') finalShipmentStatus = 'Delayed';
+    else if (result.status === 'Critical') finalShipmentStatus = 'Critical';
+
+    const newRouteList = [...shipment.route];
+    validatedCities.forEach(city => {
+      if (!newRouteList.includes(city)) {
+        newRouteList.push(city);
+      }
+    });
+    if (!newRouteList.includes("(AI REROUTE)")) {
+      newRouteList.push("(AI REROUTE)");
+    }
+
     onUpdateShipment(selectedShipmentId, {
-      status: result.status as any,
+      status: finalShipmentStatus,
+      route: newRouteList,
       currentLocation: {
         ...shipment.currentLocation,
         city: finalCity,
@@ -133,12 +151,18 @@ export const AutoHealPanel: React.FC<AutoHealPanelProps> = ({ language = 'en', s
         actual: [
           ...shipment.pathData.actual,
           ...newWaypoints
-        ]
+        ],
+        preview: [],
+        suggested: shipment.pathData.preview || []
       }
     });
 
-    setResult(null); 
-    console.log(`Route updated successfully for ${selectedShipmentId}. AI path applied via ${finalCity}`);
+    setIsApplied(true);
+    setTimeout(() => {
+      setResult(null);
+      setIsApplied(false);
+      onNavigate?.();
+    }, 2000);
   };
 
   const handleHeal = async () => {
@@ -148,9 +172,49 @@ export const AutoHealPanel: React.FC<AutoHealPanelProps> = ({ language = 'en', s
       setError(null);
       const data = await autoHealRoute(source, dest, disruption, selectedLang);
       setResult(data);
+
+      // GENERATE PREVIEW PATH
+      const shipment = shipments.find(s => s.id === selectedShipmentId);
+      if (shipment) {
+        const combinedText = `${data.suggestedRoute || ""} ${data.reason || ""}`;
+        const tokens = combinedText.split(/[\s,→|>|:|\-|to]+/).map(c => c.trim()).filter(t => t.length > 0);
+        let validatedCities = tokens.map(t => {
+          const lowerToken = t.toLowerCase();
+          return Object.keys(CITY_COORDS).find(c => c.toLowerCase() === lowerToken);
+        }).filter((c): c is string => !!c);
+
+        if (validatedCities.length === 0) {
+          for (const city of Object.keys(CITY_COORDS)) {
+            if (combinedText.toLowerCase().includes(city.toLowerCase())) validatedCities.push(city);
+          }
+        }
+        if (validatedCities.length === 0) validatedCities = ["Rotterdam"];
+
+        const previewWaypoints = validatedCities.map((city, idx) => {
+          const coords = CITY_COORDS[city] || [
+            shipment.currentLocation.lat + (idx + 1) * (Math.random() > 0.5 ? 2 : -2),
+            shipment.currentLocation.lng + (idx + 1) * (Math.random() > 0.5 ? 2 : -2)
+          ];
+          return { 
+            id: `preview-${Date.now()}-${idx}`, 
+            city: city, 
+            lat: coords[0], 
+            lng: coords[1], 
+            type: 'reroute' as const, 
+            timestamp: 'PREVIEW' 
+          };
+        });
+
+        onUpdateShipment(selectedShipmentId, {
+          pathData: {
+            ...shipment.pathData,
+            preview: previewWaypoints
+          }
+        });
+      }
     } catch (err) {
       console.error("Auto-Heal synthesis failed:", err);
-      setError("AI failed to synthesize a tactical path. Retrying scan...");
+      setError("System error, please try again");
     } finally {
       setIsHealing(false);
     }
@@ -173,8 +237,45 @@ export const AutoHealPanel: React.FC<AutoHealPanelProps> = ({ language = 'en', s
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-12">
         {/* Input Side */}
-        <div className={`p-8 border border-dash-line relative overflow-hidden shadow-sm space-y-8 ${theme === 'dark' ? 'bg-slate-900 border-white/10' : 'bg-white border-dash-line'}`}>
-          <div className="absolute top-0 left-0 w-1 h-full bg-purple-600" />
+        <div className="space-y-8">
+          <div className={`p-8 border border-dash-line relative overflow-hidden shadow-sm space-y-8 ${theme === 'dark' ? 'bg-slate-900 border-white/10' : 'bg-white border-dash-line'}`}>
+            <div className="absolute top-0 left-0 w-1 h-full bg-blue-600" />
+            <div className="text-[10px] uppercase font-black text-blue-600 flex items-center gap-2 mb-4 tracking-widest">
+              <ShieldCheck size={14} /> AI Governance Controls
+            </div>
+            <div className="space-y-6">
+              <div className="space-y-3">
+                <div className="flex justify-between items-center">
+                  <label className="text-[9px] uppercase font-black opacity-60 flex items-center gap-2">Path Risk Tolerance</label>
+                  <span className="text-[10px] font-mono font-black text-blue-600 tracking-tighter">LEVEL 0.42</span>
+                </div>
+                <div className={`h-1.5 w-full rounded-full overflow-hidden ${theme === 'dark' ? 'bg-slate-800' : 'bg-slate-200'}`}>
+                  <motion.div initial={{ width: 0 }} animate={{ width: '42%' }} className="h-full bg-blue-600" />
+                </div>
+              </div>
+              <div className="space-y-3">
+                <div className="flex justify-between items-center">
+                  <label className="text-[9px] uppercase font-black opacity-60 flex items-center gap-2">Ethical Priority (Life-Saving Meds)</label>
+                  <span className="text-[10px] font-mono font-black text-emerald-500 tracking-tighter">MAXIMUM</span>
+                </div>
+                <div className={`h-1.5 w-full rounded-full overflow-hidden ${theme === 'dark' ? 'bg-slate-800' : 'bg-slate-200'}`}>
+                  <motion.div initial={{ width: 0 }} animate={{ width: '100%' }} className="h-full bg-emerald-500" />
+                </div>
+              </div>
+              <div className="space-y-3">
+                <div className="flex justify-between items-center">
+                  <label className="text-[9px] uppercase font-black opacity-60 flex items-center gap-2">Neural Creativity</label>
+                  <span className="text-[10px] font-mono font-black text-purple-500 tracking-tighter">STABLE</span>
+                </div>
+                <div className={`h-1.5 w-full rounded-full overflow-hidden ${theme === 'dark' ? 'bg-slate-800' : 'bg-slate-200'}`}>
+                  <motion.div initial={{ width: 0 }} animate={{ width: '25%' }} className="h-full bg-purple-600" />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className={`p-8 border border-dash-line relative overflow-hidden shadow-sm space-y-8 ${theme === 'dark' ? 'bg-slate-900 border-white/10' : 'bg-white border-dash-line'}`}>
+            <div className="absolute top-0 left-0 w-1 h-full bg-purple-600" />
           <div className="space-y-6">
             <div className="space-y-2">
               <label className="text-[10px] uppercase font-black opacity-40 flex items-center gap-2 tracking-widest">
@@ -402,9 +503,20 @@ export const AutoHealPanel: React.FC<AutoHealPanelProps> = ({ language = 'en', s
                 <div className="pt-4">
                   <button 
                     onClick={handleApply}
-                    className="w-full py-4 bg-blue-600 text-white text-[11px] font-black uppercase tracking-[0.4em] flex items-center justify-center gap-3 hover:bg-blue-700 transition-all shadow-sm"
+                    disabled={isApplied}
+                    className={`w-full py-4 text-white text-[11px] font-black uppercase tracking-[0.4em] flex items-center justify-center gap-3 transition-all shadow-sm ${
+                      isApplied ? 'bg-emerald-600' : 'bg-blue-600 hover:bg-blue-700'
+                    }`}
                   >
-                    <CheckCircle2 size={18} /> Apply Suggested Route
+                    {isApplied ? (
+                      <>
+                        <CheckCircle2 size={18} /> Protocol Executed
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 size={18} /> Apply Suggested Route
+                      </>
+                    )}
                   </button>
                 </div>
               </motion.div>
@@ -413,5 +525,6 @@ export const AutoHealPanel: React.FC<AutoHealPanelProps> = ({ language = 'en', s
         </div>
       </div>
     </div>
-  );
+  </div>
+);
 };

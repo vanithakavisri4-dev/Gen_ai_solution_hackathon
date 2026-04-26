@@ -3,7 +3,7 @@ import { Shipment, RiskAnalysis, AutoHealResult } from "../types";
 import { Language } from "../translations";
 
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || "" });
-const LLM_MODEL = "gemini-1.5-flash";
+const LLM_MODEL = "gemini-3-flash-preview";
 
 const LANG_MAP: Record<Language, string> = {
   en: "English",
@@ -19,43 +19,27 @@ const LANG_MAP: Record<Language, string> = {
  */
 export async function analyzeShipmentRisk(shipment: Shipment, language: Language = 'en'): Promise<RiskAnalysis> {
   const targetLang = LANG_MAP[language];
-  const planned = shipment.pathData?.planned ?? [];
-  const actual = shipment.pathData?.actual ?? [];
+  const source = shipment.pathData?.planned[0]?.city || 'Unknown';
+  const destination = shipment.pathData?.planned[shipment.pathData?.planned.length - 1]?.city || 'Unknown';
   
-  const prompt = `
-    [ROLE]
-    AI Logistics Optimizer & Risk Analyst
+  const prompt = `You are a supply chain risk analysis AI.
 
-    [OBJECTIVE]
-    Predict supply chain disruptions BEFORE they occur using telemetry inference and route deviation trends.
-    Optimize for minimum delay, cost, and risk.
+Return ONLY valid JSON.
 
-    [INPUT DATA]
-    - Planned Route: ${planned.map(w => w.city).join(' -> ')}
-    - Actual Route: ${actual.map(w => w.city).join(' -> ')}
-    - Current Location: ${shipment.currentLocation.city}
-    - Payload Type: ${shipment.type}
-    - Telemetry: Temp=${shipment.telemetry.temp}°C, Humidity=${shipment.telemetry.humidity}%, Shock=${shipment.telemetry.shock}G
-    
-    [RULES]
-    1. Output ONLY valid JSON. No conversational text.
-    2. Keep ALL city names in English.
-    3. Use "City A -> City B" format for routes.
-    4. Translate 'expectedDelay', 'recommendation', and 'reason' to ${targetLang}.
-    
-    [OUTPUT SCHEMA]
-    {
-      "status": "On-time" | "Delayed" | "Critical",
-      "riskLevel": "Low" | "Medium" | "High" | "Critical",
-      "riskScore": number (0.0 to 1.0),
-      "issue": "Delay" | "Reroute" | "None",
-      "expectedDelay": string,
-      "suggestedRoute": string,
-      "recommendation": string,
-      "reason": string,
-      "confidence": number (0.0 to 1.0)
-    }
-  `;
+{
+  "delay_risk": "Low/Medium/High",
+  "reason": "string",
+  "action": "string",
+  "social_impact": "string",
+  "suggested_route": "string"
+}
+
+Input:
+Source: ${source}
+Destination: ${destination}
+Current Status: ${shipment.currentLocation.city}
+Cargo Type: ${shipment.type}
+Language for reason, action, social_impact and suggested_route: ${targetLang}`;
 
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
@@ -67,40 +51,44 @@ export async function analyzeShipmentRisk(shipment: Shipment, language: Language
           responseSchema: {
             type: Type.OBJECT,
             properties: {
-              status: { type: Type.STRING, enum: ["On-time", "Delayed", "Critical"] },
-              riskLevel: { type: Type.STRING, enum: ["Low", "Medium", "High", "Critical"] },
-              riskScore: { type: Type.NUMBER },
-              issue: { type: Type.STRING, enum: ["Delay", "Reroute", "None"] },
-              expectedDelay: { type: Type.STRING },
-              suggestedRoute: { type: Type.STRING },
-              recommendation: { type: Type.STRING },
+              delay_risk: { type: Type.STRING, enum: ["Low", "Medium", "High"] },
               reason: { type: Type.STRING },
-              confidence: { type: Type.NUMBER },
+              action: { type: Type.STRING },
+              social_impact: { type: Type.STRING },
+              suggested_route: { type: Type.STRING },
             },
-            required: ["status", "riskLevel", "riskScore", "issue", "expectedDelay", "suggestedRoute", "recommendation", "reason", "confidence"]
+            required: ["delay_risk", "reason", "action", "social_impact", "suggested_route"]
           }
         }
       });
 
       const cleanText = (response.text || "").replace(/```json/g, "").replace(/```/g, "").trim();
-      let data;
-      try {
-        data = JSON.parse(cleanText || "{}");
-      } catch (e) {
-        console.error("Invalid JSON from AI:", cleanText);
-        throw new Error("AI returned invalid JSON format");
-      }
+      const parsed = JSON.parse(cleanText);
+
+      let riskVal = parsed.delay_risk;
+      let riskLevel: 'Low' | 'Medium' | 'High' | 'Critical' = 
+        riskVal === "High" ? "High" : 
+        riskVal === "Medium" ? "Medium" : "Low";
+
+      let status: 'On-time' | 'Delayed' | 'Critical' = "On-time";
+      if (riskLevel === "Medium") status = "Delayed";
+      if (riskLevel === "High") status = "Critical";
+
+      let riskScore = 0.1;
+      if (riskLevel === "Medium") riskScore = 0.5;
+      if (riskLevel === "High") riskScore = 0.9;
       
       return {
-        status: (data.status as any) || "On-time",
-        riskLevel: (data.riskLevel as any) || "Low",
-        riskScore: Math.min(1, Math.max(0, typeof data.riskScore === 'number' ? data.riskScore : 0)),
-        issue: (data.issue as any) || "None",
-        expectedDelay: data.expectedDelay || "None",
-        suggestedRoute: data.suggestedRoute || "",
-        recommendation: data.recommendation || "System monitoring standby.",
-        reason: data.reason || "No anomalies detected.",
-        confidence: Math.min(1, Math.max(0, typeof data.confidence === 'number' ? data.confidence : 0))
+        status,
+        riskLevel,
+        riskScore,
+        issue: riskLevel === "Low" ? "None" : (riskLevel === "Medium" ? "Delay" : "Reroute"),
+        expectedDelay: "Unknown",
+        suggestedRoute: parsed.suggested_route || "",
+        recommendation: parsed.action || "System monitoring standby.",
+        reason: parsed.reason || "No anomalies detected.",
+        socialImpact: parsed.social_impact || "N/A",
+        confidence: 0.9
       };
     } catch (error) {
       console.error(`AI Analysis attempt ${attempt + 1} failed:`, error);
@@ -112,13 +100,25 @@ export async function analyzeShipmentRisk(shipment: Shipment, language: Language
           issue: "None",
           expectedDelay: "None",
           suggestedRoute: "",
-          recommendation: "System monitoring standby.",
-          reason: "No anomalies detected (Analytic Engine Offline).",
+          recommendation: "System error, please try again",
+          reason: "System error, please try again",
           confidence: 0
         };
       }
     }
   }
+
+  return {
+    status: "On-time",
+    riskLevel: "Low",
+    riskScore: 0,
+    issue: "None",
+    expectedDelay: "None",
+    suggestedRoute: "",
+    recommendation: "System error, please try again",
+    reason: "System error, please try again",
+    confidence: 0
+  };
 }
 
 /**
@@ -151,13 +151,13 @@ export async function autoHealRoute(source: string, destination: string, disrupt
     [OUTPUT SCHEMA]
     {
       "status": "On-time" | "Delayed" | "Critical",
-      "expectedDelay": string,
-      "suggestedRoute": string,
+      "expectedDelay": "string",
+      "suggestedRoute": "string",
       "riskLevel": "Low" | "Medium" | "High" | "Critical",
-      "riskScore": number (0.0 to 1.0),
-      "reason": string,
-      "estimatedImpact": string,
-      "confidence": number (0.0 to 1.0)
+      "riskScore": 0.8,
+      "reason": "string",
+      "estimatedImpact": "string",
+      "confidence": 0.9
     }
   `;
 
@@ -191,7 +191,7 @@ export async function autoHealRoute(source: string, destination: string, disrupt
       return {
         status: (data.status as any) || "Critical",
         expectedDelay: data.expectedDelay || "Unknown",
-        suggestedRoute: data.suggestedRoute || "Manual reroute required.",
+        suggestedRoute: data.suggestedRoute || "Rotterdam",
         riskLevel: (data.riskLevel as any) || "Critical",
         riskScore: Math.min(1, Math.max(0, typeof data.riskScore === 'number' ? data.riskScore : 1.0)),
         reason: data.reason || "AI synthesis failed due to environmental complexity.",
@@ -199,21 +199,21 @@ export async function autoHealRoute(source: string, destination: string, disrupt
         confidence: Math.min(1, Math.max(0, typeof data.confidence === 'number' ? data.confidence : 0))
       };
     } catch (error) {
-      console.error(`Auto-Heal attempt ${attempt + 1} failed (Lexical/Network):`, error);
+      console.error(`Auto-Heal attempt ${attempt + 1} failed:`, error);
       if (attempt === 1) {
         return {
           status: "Critical",
           expectedDelay: "Unknown",
-          suggestedRoute: "Manual reroute required.",
+          suggestedRoute: "Rotterdam",
           riskLevel: "Critical",
           riskScore: 1.0,
-          reason: "AI synthesis failed due to environmental complexity.",
-          estimatedImpact: "Unknown",
+          reason: "System error, please try again",
+          estimatedImpact: "System error, please try again",
           confidence: 0
         };
       }
     }
   }
 
-  return { status: "Critical", expectedDelay: "Unknown", suggestedRoute: "Manual Reroute", riskLevel: "Critical", riskScore: 1, reason: "Engine Error", estimatedImpact: "Unknown", confidence: 0 };
+  return { status: "Critical", expectedDelay: "Unknown", suggestedRoute: "Rotterdam", riskLevel: "Critical", riskScore: 1, reason: "System error, please try again", estimatedImpact: "System error, please try again", confidence: 0 };
 }

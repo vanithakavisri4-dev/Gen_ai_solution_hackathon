@@ -13,7 +13,9 @@
 **The Perishable Pulse** is an AI-powered integrity monitoring system for high-stakes logistics. It provides a real-time neural telemetry dashboard that doesn't just track location, but actively monitors the "biological pulse" of cargo. Using Gemini AI, the system detects disruptions and autonomously synthesizes "Auto-Heal" recovery protocols to reroute shipments before the cargo is compromised.
 
 ## Slide 4: Opportunities
-* **a. How different is it from any of the other existing ideas?**
+* **a. SDG Alignment (Alignment Score):**
+  Our solution directly aligns with **Goal 2 (Zero Hunger)** by preventing perishable food waste, **Goal 3 (Good Health and Well-being)** by securing medical cold-chains for organs and vaccines, and **Goal 9 (Industry, Innovation, and Infrastructure)** through the use of advanced AI for resilient logistical networks.
+* **b. How different is it from any of the other existing ideas?**
   Unlike standard trackers that only alert users *after* a failure has occurred, our solution uses Agentic AI to predict failures and execute proactive recovery. It shifts logistics from reactive monitoring to autonomous "healing."
 * **b. How will it be able to solve the problem?**
   By integrating atmospheric data and regional telemetry with Gemini 1.5 Flash, the system identifies optimized logic nodes for rerouting in real-time. This directly prevents perishable waste and ensures life-saving supplies reach their destinations safely.

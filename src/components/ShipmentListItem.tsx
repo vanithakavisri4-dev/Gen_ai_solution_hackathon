@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { ShieldAlert, Thermometer, Clock, Activity, MapPin, ChevronRight, AlertTriangle, Wand2, Sparkles } from 'lucide-react';
+import { ShieldAlert, Thermometer, Clock, Activity, MapPin, ChevronRight, AlertTriangle, Wand2, Sparkles, CheckCircle2, History } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Shipment, RiskAnalysis } from '../types';
 import { analyzeShipmentRisk } from '../services/gemini';
 import { Language, TRANSLATIONS } from '../translations';
+import { CITY_COORDS } from '../constants';
 
 interface ShipmentListItemProps {
   shipment: Shipment;
@@ -17,70 +18,104 @@ export const ShipmentListItem: React.FC<ShipmentListItemProps> = ({ shipment, la
   const [isExpanded, setIsExpanded] = useState(false);
   const [analysis, setAnalysis] = useState<RiskAnalysis | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [isApplied, setIsApplied] = useState(false);
 
   const t = TRANSLATIONS[selectedLang];
 
   const handleApplyRoute = () => {
-    if (!analysis || !analysis.suggestedRoute) return;
+    if (!analysis) return;
     
-    const newRoute = [...shipment.route];
-    if (!newRoute.includes("(AI RE-PATHIVE)")) {
-      newRoute.push("(AI RE-PATHIVE)");
-    }
 
-    const CITY_COORDS: Record<string, [number, number]> = {
-      "Singapore": [1.3521, 103.8198],
-      "Suez": [29.9668, 32.5498],
-      "Rotterdam": [51.9225, 4.4792],
-      "Shanghai": [31.2304, 121.4737],
-      "Tokyo": [35.6762, 139.6503],
-      "Los Angeles": [34.0522, -118.2437],
-      "Hamburg": [53.5511, 9.9937]
-    };
-
-    const suggestedCities = (analysis.suggestedRoute || "")
-      .split(/->|→|to/i)
+    // Extract potential city names from recommendation or suggested route
+    const combinedText = `${analysis.suggestedRoute || ""} ${analysis.recommendation || ""}`;
+    const tokens = combinedText
+      .split(/[\s,→|>|:|\-|to]+/)
       .map(c => c.trim())
-      .filter(Boolean);
-    
-    const finalCity = suggestedCities.pop() || shipment.currentLocation.city;
-    
-    if (!CITY_COORDS[finalCity]) {
-      console.warn(`City ${finalCity} not in coordinate database. Utilizing static GPS fallback.`);
+      .filter(t => t.length > 0);
+
+    // Find all cities mentioned that we have coordinates for
+    let validatedCities = tokens
+      .map(t => {
+        const lowerToken = t.toLowerCase();
+        return Object.keys(CITY_COORDS).find(c => c.toLowerCase() === lowerToken);
+      })
+      .filter((c): c is string => !!c);
+
+    // Substring fallback for coordinates
+    if (validatedCities.length === 0) {
+      for (const city of Object.keys(CITY_COORDS)) {
+        if (combinedText.toLowerCase().includes(city.toLowerCase())) {
+          validatedCities.push(city);
+        }
+      }
     }
 
-    const coords = CITY_COORDS[finalCity] || [
-      shipment.currentLocation.lat,
-      shipment.currentLocation.lng
-    ];
+    // Default to last mentioned word if it "looks like" a city or just fallback to Rotterdam
+    if (validatedCities.length === 0) {
+      const lastToken = tokens[tokens.length - 1];
+      if (lastToken && /^[A-Z]/.test(lastToken)) {
+        validatedCities = [lastToken];
+      } else {
+        validatedCities = ["Rotterdam"];
+      }
+    }
+
+    const newRoute = [...shipment.route];
+    const newWaypoints = validatedCities.map((city, idx) => {
+      if (!newRoute.includes(city)) {
+        newRoute.push(city);
+      }
+      
+      const coords = CITY_COORDS[city] || [
+        shipment.currentLocation.lat + (idx + 1) * (Math.random() > 0.5 ? 2 : -2),
+        shipment.currentLocation.lng + (idx + 1) * (Math.random() > 0.5 ? 2 : -2)
+      ];
+
+      return { 
+        id: `ai-${Date.now()}-${idx}`, 
+        city: city, 
+        lat: coords[0], 
+        lng: coords[1], 
+        type: 'reroute' as const, 
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) 
+      };
+    });
+    
+    if (!newRoute.includes("(AI REROUTE)")) {
+      newRoute.push("(AI REROUTE)");
+    }
+
+    const lastWP = newWaypoints[newWaypoints.length - 1];
+    let finalStatus: Shipment['status'] = 'In Transit';
+    if (analysis.status === 'Delayed') finalStatus = 'Delayed';
+    else if (analysis.status === 'Critical') finalStatus = 'Critical';
 
     onUpdate?.({
-      status: analysis.status as "On-time" | "Delayed" | "Critical",
+      status: finalStatus,
       route: newRoute,
       currentLocation: {
         ...shipment.currentLocation,
-        city: finalCity,
-        lat: coords[0],
-        lng: coords[1]
+        city: lastWP.city,
+        lat: lastWP.lat,
+        lng: lastWP.lng
       },
       pathData: {
         ...shipment.pathData,
         actual: [
           ...shipment.pathData.actual,
-          { 
-            id: `ai-${Date.now()}`, 
-            city: finalCity, 
-            lat: coords[0], 
-            lng: coords[1], 
-            type: 'reroute', 
-            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) 
-          }
-        ]
+          ...newWaypoints
+        ],
+        preview: [],
+        suggested: shipment.pathData.preview || []
       }
     });
 
-    setAnalysis(null); // Clear analysis after apply
-    console.log(`AI optimization protocol initiated for ${shipment.id}. Node projected to ${finalCity}.`);
+    setIsApplied(true);
+    setTimeout(() => {
+      setAnalysis(null);
+      setIsExpanded(false);
+      setIsApplied(false);
+    }, 2000);
   };
 
   const handleAnalyze = async () => {
@@ -89,10 +124,48 @@ export const ShipmentListItem: React.FC<ShipmentListItemProps> = ({ shipment, la
       setIsAnalyzing(true);
       const result = await analyzeShipmentRisk(shipment, selectedLang);
       setAnalysis(result);
+      
+      // GENERATE PREVIEW PATH
+      const combinedText = `${result.suggestedRoute || ""} ${result.recommendation || ""}`;
+      const tokens = combinedText.split(/[\s,→|>|:|\-|to]+/).map(c => c.trim()).filter(t => t.length > 0);
+      let validatedCities = tokens.map(t => {
+        const lowerToken = t.toLowerCase();
+        return Object.keys(CITY_COORDS).find(c => c.toLowerCase() === lowerToken);
+      }).filter((c): c is string => !!c);
+
+      if (validatedCities.length === 0) {
+        for (const city of Object.keys(CITY_COORDS)) {
+          if (combinedText.toLowerCase().includes(city.toLowerCase())) validatedCities.push(city);
+        }
+      }
+      if (validatedCities.length === 0) validatedCities = ["Rotterdam"];
+
+      const previewWaypoints = validatedCities.map((city, idx) => {
+        const coords = CITY_COORDS[city] || [
+          shipment.currentLocation.lat + (idx + 1) * (Math.random() > 0.5 ? 2 : -2),
+          shipment.currentLocation.lng + (idx + 1) * (Math.random() > 0.5 ? 2 : -2)
+        ];
+        return { 
+          id: `preview-${Date.now()}-${idx}`, 
+          city: city, 
+          lat: coords[0], 
+          lng: coords[1], 
+          type: 'reroute' as const, 
+          timestamp: 'PREVIEW' 
+        };
+      });
+
+      onUpdate?.({
+        pathData: {
+          ...shipment.pathData,
+          preview: previewWaypoints
+        }
+      });
+
       setIsExpanded(true);
     } catch (err) {
       console.error("AI Analysis Error:", err);
-      alert("Neural sync failed. Please check network integrity and try again.");
+      alert("System error, please try again");
     } finally {
       setIsAnalyzing(false);
     }
@@ -182,6 +255,31 @@ export const ShipmentListItem: React.FC<ShipmentListItemProps> = ({ shipment, la
                   <div className={`p-4 border group hover:border-blue-600 transition-colors ${theme === 'dark' ? 'border-white/10 bg-white/5' : 'border-black/5 bg-white/5'}`}>
                     <p className="text-[10px] uppercase font-black opacity-30 mb-2">{t.syncFrequency}</p>
                     <p className="data-value text-xl font-black text-green-600">OPTIMAL</p>
+                  </div>
+                </div>
+                
+                <div className={`p-5 border relative overflow-hidden group ${theme === 'dark' ? 'border-blue-600/40 bg-blue-600/10' : 'border-blue-600/20 bg-blue-600/5'}`}>
+                  <p className="text-[10px] uppercase font-black mb-4 flex items-center gap-2 text-blue-600">
+                    <History size={14} /> LOGISTICS EVENT TIMELINE
+                  </p>
+                  <div className="space-y-4 relative before:absolute before:left-[7px] before:top-2 before:bottom-2 before:w-[1px] before:bg-blue-600/20">
+                    {shipment.pathData.actual.slice(-4).reverse().map((wp, idx) => (
+                      <div key={wp.id} className="relative pl-6 flex flex-col gap-1">
+                        <div className={`absolute left-0 top-1 w-[14px] h-[14px] rounded-full border-2 border-dash-bg ${wp.type === 'reroute' ? 'bg-emerald-500 shadow-[0_0_10px_rgba(16,185,129,0.5)]' : 'bg-blue-600'}`} />
+                        <div className="flex justify-between items-center">
+                          <span className={`text-[11px] font-black uppercase ${theme === 'dark' ? 'text-white' : 'text-slate-800'}`}>{wp.city}</span>
+                          <span className="text-[9px] font-bold opacity-30 tracking-tighter">{wp.timestamp}</span>
+                        </div>
+                        <div className="text-[9px] opacity-40 uppercase font-black tracking-widest flex items-center gap-2">
+                           {wp.type === 'reroute' ? (
+                             <span className="text-emerald-500">Auto-Heal: Route Optimized</span>
+                           ) : (
+                             <span>Station Arrival Logged</span>
+                           )}
+                           <span className="text-[7px]">/ {idx === 0 ? 'LATEST' : 'SEQUENCE'}</span>
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 </div>
                 
@@ -288,6 +386,14 @@ export const ShipmentListItem: React.FC<ShipmentListItemProps> = ({ shipment, la
                         <p className="text-[10px] uppercase font-black opacity-30 mb-1">Risk Logic</p>
                         <p className={`text-[11px] font-medium line-clamp-3 ${theme === 'dark' ? 'text-slate-300' : 'text-slate-700'}`}>{analysis.reason}</p>
                       </div>
+                      {analysis.socialImpact && (
+                        <div className={`p-4 border col-span-2 ${theme === 'dark' ? 'border-emerald-500/30 bg-emerald-500/5' : 'border-emerald-500/10 bg-emerald-500/5'}`}>
+                          <p className="text-[10px] uppercase font-black text-emerald-600 mb-1 flex items-center gap-2">
+                             <CheckCircle2 size={12} /> Social Good Impact
+                          </p>
+                          <p className={`text-[11px] font-bold ${theme === 'dark' ? 'text-emerald-400' : 'text-emerald-700'}`}>{analysis.socialImpact}</p>
+                        </div>
+                      )}
                     </div>
 
                     {analysis.suggestedRoute && (
@@ -308,9 +414,12 @@ export const ShipmentListItem: React.FC<ShipmentListItemProps> = ({ shipment, la
                       <div className="flex justify-end mt-4">
                         <button 
                           onClick={handleApplyRoute}
-                          className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-[9px] font-black uppercase tracking-[0.2em] transition-colors shadow-sm"
+                          disabled={isApplied}
+                          className={`px-4 py-2 text-white text-[9px] font-black uppercase tracking-[0.2em] transition-colors shadow-sm ${
+                            isApplied ? 'bg-emerald-600' : 'bg-blue-600 hover:bg-blue-700'
+                          }`}
                         >
-                          {t.applyRoute}
+                          {isApplied ? 'Success' : t.applyRoute}
                         </button>
                       </div>
                     </div>

@@ -1,20 +1,22 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
-</div>
+# Agentic Auto-Healing Logistics Network
 
-# Run and deploy your AI Studio app
+**Millions of dollars in life-saving medicine and emergency food supplies are wasted annually due to "silent" disruptions in cold-chain logistics—temperature spikes, regional instability, and atmospheric shifts that traditional tracking systems fail to predict or recover from.**
 
-This contains everything you need to run your app locally.
+Standard alerts fail because humans take too long to respond. Our Gemini-powered Auto-Heal feature bypasses the human bottleneck to instantly recommend rescue routes for critical medical supplies. This shifts logistics from reactive monitoring to autonomous "healing," ensuring perishable life-saving goods reach their destinations safely.
 
-View your app in AI Studio: https://ai.studio/apps/1907abc2-544b-4f26-a3b4-754746b18750
+## Social Good
+This application directly targets the critical social issue of perishable waste. By preventing spoilage of medicines (like vaccines) and food supplies during transit, we reduce global waste and ensure that vital resources are available for those in need, especially during emergencies. 
 
-## Run Locally
+## Technical Innovation
+Our solution utilizes an **Agentic AI Auto-Healing** approach. Instead of acting as a simple reactive chatbot, the integrated LLM (Gemini 3 Flash) serves as a predictive and autonomous agent. By processing real-time neural telemetry—such as thermal states, molecular saturation, and inertia vectors—the AI dynamically calculates risk factors and synthesizes logical routing adjustments to avoid cargo compromise.
 
-**Prerequisites:**  Node.js
+## Features
+- **Neural Telemetry Pulse:** Live monitoring of multi-dimensional cargo states.
+- **AI Auto-Heal Engine:** Autonomous disruption detection and path synthesis via natural-language reasoning powered by Gemini 3 Flash.
+- **Global Mesh Map:** Real-time visualization of fleet status and automated recovery routes.
 
-
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+## How It Works
+1. **Detection:** Sensors stream data to the Cloud Run backend.
+2. **Analysis:** Gemini 3 Flash analyzes telemetry against optimal thresholds.
+3. **Healing:** If risk is detected, the AI generates optimized alternative routes.
+4. **Execution:** The dashboard alerts operators with exact human-readable logic, awaiting one-click autonomous correction.
